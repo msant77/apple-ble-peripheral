@@ -35,5 +35,5 @@ cargo test
 
 ## Integration points
 
-- **offline-st**: `BlePeripheral` trait in `ost-network-ble/src/platform/mod.rs`
-- **whisper-db**: via offline-st, replaces the `macos_stub.rs` with a real implementation
+- **offline-studio**: `BlePeripheral` trait in `ost-network-ble/src/platform/mod.rs`
+- **whisper-db**: via offline-studio, replaces the `macos_stub.rs` with a real implementation
