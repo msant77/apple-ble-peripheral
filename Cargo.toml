@@ -1,0 +1,26 @@
+[package]
+name = "apple-ble-peripheral"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+authors = ["Marco Santana"]
+license = "MIT OR Apache-2.0"
+description = "BLE peripheral mode for Apple platforms (macOS/iOS) via CoreBluetooth"
+repository = "https://github.com/msant77/apple-ble-peripheral"
+keywords = ["bluetooth", "ble", "corebluetooth", "apple", "peripheral"]
+categories = ["os::macos-apis", "hardware-support"]
+readme = "README.md"
+
+[dependencies]
+bytes = "1"
+parking_lot = "0.12"
+thiserror = "2"
+tokio = { version = "1", features = ["sync", "rt"] }
+tracing = "0.1"
+uuid = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+
+[features]
+default = []
