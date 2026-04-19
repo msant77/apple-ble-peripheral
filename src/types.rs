@@ -129,6 +129,41 @@ impl Connection {
     pub fn indicate(&self, characteristic: Uuid, data: &[u8]) -> crate::Result<()> {
         self.notify_handle.send(characteristic, data, true)
     }
+
+    /// Split the connection into an event receiver and a notifier.
+    ///
+    /// This is useful when you need to read events in one task and
+    /// send notifications from another. Similar to
+    /// `TcpStream::into_split()`.
+    pub fn split(self) -> (tokio::sync::mpsc::Receiver<CharacteristicEvent>, Notifier, String) {
+        (
+            self.events,
+            Notifier {
+                handle: self.notify_handle,
+            },
+            self.central_id,
+        )
+    }
+}
+
+/// Handle for sending notifications and indications to a central.
+///
+/// Obtained by calling [`Connection::split()`]. Safe to move into
+/// a different task from the event receiver.
+pub struct Notifier {
+    handle: NotifyHandle,
+}
+
+impl Notifier {
+    /// Send a notification on a characteristic.
+    pub fn notify(&self, characteristic: Uuid, data: &[u8]) -> crate::Result<()> {
+        self.handle.send(characteristic, data, false)
+    }
+
+    /// Send an indication on a characteristic.
+    pub fn indicate(&self, characteristic: Uuid, data: &[u8]) -> crate::Result<()> {
+        self.handle.send(characteristic, data, true)
+    }
 }
 
 /// Internal handle for sending notifications through the FFI bridge.

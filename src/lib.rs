@@ -76,6 +76,6 @@ mod types;
 pub use error::{Error, Result};
 pub use peripheral::{ManagerState, Peripheral};
 pub use types::{
-    AdvertisementConfig, CharacteristicDefinition, CharacteristicEvent, Connection, Properties,
-    ServiceDefinition,
+    AdvertisementConfig, CharacteristicDefinition, CharacteristicEvent, Connection, Notifier,
+    Properties, ServiceDefinition,
 };
