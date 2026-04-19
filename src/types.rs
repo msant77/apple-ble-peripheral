@@ -189,9 +189,11 @@ impl NotifyHandle {
 }
 
 /// Internal request to send a notification or indication.
-#[allow(dead_code)]
 pub(crate) struct NotifyRequest {
     pub(crate) characteristic: Uuid,
     pub(crate) data: Bytes,
+    /// Whether this is an indication (true) vs notification (false).
+    /// Reserved for future use when `abp_indicate` is added to the FFI.
+    #[allow(dead_code)]
     pub(crate) indicate: bool,
 }

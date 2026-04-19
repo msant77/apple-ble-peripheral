@@ -35,7 +35,6 @@ pub type ReadyToUpdateFn = extern "C" fn(ctx: *mut c_void);
 
 // ── Extern C functions (implemented in Swift) ───────────────────────
 
-#[allow(dead_code)]
 extern "C" {
     /// Create a new peripheral manager. Returns an opaque handle.
     ///
@@ -94,5 +93,6 @@ extern "C" {
     ) -> c_int;
 
     /// Get the current CBPeripheralManager state (raw CBManagerState value).
+    #[allow(dead_code)]
     pub fn abp_state(handle: *mut c_void) -> c_int;
 }

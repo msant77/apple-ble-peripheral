@@ -4,6 +4,15 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 use std::sync::Arc;
 
+/// Send-safe wrapper for the opaque FFI handle.
+///
+/// The pointer is only dereferenced by Swift on its dispatch queue,
+/// which synchronizes access. Rust never dereferences it.
+#[derive(Clone, Copy)]
+struct FfiHandle(*mut c_void);
+unsafe impl Send for FfiHandle {}
+unsafe impl Sync for FfiHandle {}
+
 use bytes::Bytes;
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
@@ -56,7 +65,8 @@ struct CallbackContext {
     /// Watch channel for manager state changes.
     state_tx: watch::Sender<ManagerState>,
     /// Signal that the peripheral is ready to send more notifications.
-    ready_tx: tokio::sync::Notify,
+    /// Shared with the notify consumer task so it can resume after backpressure.
+    ready_tx: Arc<tokio::sync::Notify>,
 }
 
 /// BLE peripheral for Apple platforms.
@@ -108,13 +118,12 @@ pub struct Peripheral {
     subscribe_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(Uuid, String)>>>,
     /// Watch the manager state.
     state_rx: watch::Receiver<ManagerState>,
-    /// Notification readiness signal (used when notify queue is full).
-    #[allow(dead_code)]
-    ready_notify: Arc<tokio::sync::Notify>,
+    /// Kept alive for the notify consumer task (shared with CallbackContext).
+    _ready_notify: Arc<tokio::sync::Notify>,
     /// Channel for outgoing notifications (fed by Connection handles).
     notify_tx: mpsc::UnboundedSender<NotifyRequest>,
-    #[allow(dead_code)]
-    notify_rx: Arc<Mutex<mpsc::UnboundedReceiver<NotifyRequest>>>,
+    /// Kept alive for the notify consumer task.
+    _notify_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<NotifyRequest>>>,
 }
 
 // The raw pointers are only accessed from the thread that created them
@@ -135,14 +144,14 @@ impl Peripheral {
         let (unsubscribe_tx, _unsubscribe_rx) = mpsc::unbounded_channel();
         let (state_tx, state_rx) = watch::channel(ManagerState::Unknown);
         let ready_notify = Arc::new(tokio::sync::Notify::new());
-        let (notify_tx, notify_rx) = mpsc::unbounded_channel();
+        let (notify_tx, notify_rx) = mpsc::unbounded_channel::<NotifyRequest>();
 
         let context = Box::new(CallbackContext {
             write_tx,
             subscribe_tx,
             _unsubscribe_tx: unsubscribe_tx,
             state_tx,
-            ready_tx: tokio::sync::Notify::new(),
+            ready_tx: ready_notify.clone(),
         });
         let context_ptr = Box::into_raw(context);
 
@@ -165,15 +174,33 @@ impl Peripheral {
 
         info!("Apple BLE peripheral created");
 
+        // Spawn the notify consumer — reads NotifyRequests and calls
+        // abp_notify() via FFI to send data to connected centrals.
+        let ffi_handle = FfiHandle(handle);
+        let notify_ready = Arc::new(tokio::sync::Notify::new());
+        let notify_ready_consumer = notify_ready.clone();
+        let notify_rx_consumer = Arc::new(tokio::sync::Mutex::new(notify_rx));
+        let notify_rx_ref = notify_rx_consumer.clone();
+
+        // Spawn the consumer if a tokio runtime is available.
+        // In unit tests without a runtime, the consumer is not needed.
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(notify_consumer_loop(
+                ffi_handle,
+                notify_rx_ref,
+                notify_ready_consumer,
+            ));
+        }
+
         Ok(Self {
             handle,
             _context: context_ptr,
             write_rx: Arc::new(Mutex::new(write_rx)),
             subscribe_rx: Arc::new(tokio::sync::Mutex::new(subscribe_rx)),
             state_rx,
-            ready_notify,
+            _ready_notify: notify_ready,
             notify_tx,
-            notify_rx: Arc::new(Mutex::new(notify_rx)),
+            _notify_rx: notify_rx_consumer,
         })
     }
 
@@ -382,6 +409,47 @@ impl Drop for Peripheral {
             unsafe { ffi::abp_destroy(self.handle) };
             // Reclaim the callback context.
             unsafe { drop(Box::from_raw(self._context)) };
+        }
+    }
+}
+
+// ── Notify consumer ─────────────────────────────────────────────────
+
+/// Background task that reads `NotifyRequest`s and calls `abp_notify`
+/// via FFI to push data to connected centrals.
+async fn notify_consumer_loop(
+    handle: FfiHandle,
+    rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<NotifyRequest>>>,
+    ready: Arc<tokio::sync::Notify>,
+) {
+    loop {
+        let request = rx.lock().await.recv().await;
+        let Some(req) = request else { break };
+
+        let Ok(char_uuid) = CString::new(req.characteristic.to_string()) else {
+            continue;
+        };
+
+        loop {
+            let rc = unsafe {
+                ffi::abp_notify(
+                    handle.0,
+                    char_uuid.as_ptr(),
+                    req.data.as_ptr(),
+                    req.data.len() as c_int,
+                )
+            };
+            match rc {
+                0 => break,
+                -1 => {
+                    // Queue full — wait for CoreBluetooth ready signal.
+                    ready.notified().await;
+                }
+                _ => {
+                    debug!("abp_notify failed: {rc}");
+                    break;
+                }
+            }
         }
     }
 }
